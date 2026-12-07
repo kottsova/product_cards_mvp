@@ -30,20 +30,18 @@ def is_official_support_url(url: str) -> bool:
     parsed = urlsplit(url)
     host = (parsed.hostname or "").casefold()
     parts = [part.casefold() for part in parsed.path.split("/") if part]
-    return (parsed.scheme == "https" and (host == "lg.com" or host.endswith(".lg.com"))
-            and len(parts) >= 3 and parts[0] in {"kz", "ru"}
-            and parts[1] == "support" and parts[2] in {"product-support", "product"})
+    return (parsed.scheme == "https" and host == "www.lg.com" and parsed.netloc.casefold() == host
+            and len(parts) >= 4 and parts[1] in {"support", "podrska", "suporte", "soporte", "destek", "assistenza"}
+            and parts[2] in {"product-support", "product", "proizvod"})
 
 
 def observed_product_support_urls(html: str, product_url: str) -> tuple[str, ...]:
     """Product-page anchors to observed LG support routes, never identity proof."""
-    from .lg_browser_search import is_lg_support_product_url
-
     soup = BeautifulSoup(html or "", "html.parser")
     urls = []
     for anchor in soup.select("a[href]"):
         url = urldefrag(urljoin(product_url, anchor.get("href", ""))).url
-        if is_lg_support_product_url(url):
+        if is_official_support_url(url):
             urls.append(url)
     return tuple(dict.fromkeys(urls))
 
@@ -230,8 +228,9 @@ class LGSupportAdapter:
             if api_codes:
                 evidence += f" Official support API sales codes: {', '.join(api_codes)}."
             region = urlsplit(response.url).path.split("/")[1].casefold()
-            document = SourceDocument(f"lg_{region}_support",
-                                      self.site_name if region == "kz" else "LG RU support", response.url,
+            source_key = f"lg_{region}_support" if region in {"kz", "ru"} else "lg_global_support"
+            document = SourceDocument(source_key,
+                                      self.site_name if region == "kz" else f"LG {region.upper()} support", response.url,
                                       found_model=found, match_level=level, evidence=evidence, html=response.text)
             if self.decision_callback:
                 self.decision_callback(url, response.url, level,

@@ -432,7 +432,8 @@ class LGBrowserSearch:
             parts = [part for part in parsed.path.lower().split("/") if part]
             region = parts[0] if parts else ""
             official = parsed.scheme == "https" and result_host in self.official_hosts
-            is_support = official and len(parts) >= 3 and "support" in parts
+            from .lg_support import is_official_support_url
+            is_support = official and is_official_support_url(candidate_url)
             is_product = (official and len(parts) >= 3 and not any(
                 part in {"support", "search", "sitemap", "blog", "news"} for part in parts))
             if self.official_host != "www.lg.com" and official:

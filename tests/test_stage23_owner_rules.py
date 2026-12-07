@@ -55,7 +55,7 @@ class MarketTagIsOnlyForFindingThePage(unittest.TestCase):
             doc.source_key, doc.site_name = "lg_kz", "LG Казахстан"
             worker.run_once(database, lambda: (StaticAdapter(doc), StaticAdapter(SourceDocument("sulpak", "Sulpak", "", match_level="unknown"))), clock=lambda: 0, dns_adapter_factory=lambda: _NoDealer())
             self.assertEqual(jobs.list_jobs(database, product)[0]["status"], "needs_review")
-            self.assertIn("no_official_full_sku_page", readiness.card_readiness(database, product)["blocking_gaps"])
+            self.assertIn("no_confirmed_identity", readiness.card_readiness(database, product)["blocking_gaps"])
 
 
 class SupportPageMustNameTheArticle(unittest.TestCase):

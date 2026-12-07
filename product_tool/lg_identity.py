@@ -105,7 +105,7 @@ def support_edges(source_key: str, source_url: str, requested_article: str,
 
 
 def source_relation(source_key: str, match_level: str) -> str:
-    if source_key in {"lg_kz_support", "lg_ru_support"}:
+    if source_key in {"lg_kz_support", "lg_ru_support", "lg_global_support"}:
         return {"full_sku": "support_for", "component_only": "component_of",
                 "base_model": "family_of"}.get(match_level, "unknown")
     if source_key in {"lg_kz", "lg_ru", "lg_global"}:
@@ -139,7 +139,7 @@ def document_tied_to_article(article: str, document: dict, source_pages: Iterabl
     """A verified PDF still needs an official support tie for a specified variant."""
     pages = {p["source_key"]: p for p in source_pages if not p.get("error")}
     key = document.get("source_key", "")
-    if key == "lg_kz_support":
+    if key in {"lg_kz_support", "lg_global_support"}:
         page = pages.get(key, {})
         return (document.get("source_url") == page.get("url") and
                 source_relation(key, page.get("match_level", "")) == "support_for")

@@ -9,21 +9,20 @@ from contextlib import contextmanager,ExitStack
 from pathlib import Path
 from typing import Callable
 from urllib.parse import urlsplit
-from . import bosch_pipeline, discovery_trace, jobs, lg_discovery_pipeline, samsung_pipeline, lenovo_pipeline
+from . import bosch_pipeline, card_evidence, discovery_trace, jobs, lg_discovery_pipeline, samsung_pipeline, lenovo_pipeline
 from .adapters.common import ProductDocument, SourceDocument
 from .adapters.dns import DnsAdapter
 from .adapters.bosch_home import BoschHomeAdapter
 from .adapters.hyperx import HyperXAdapter
 from .adapters.lg import LGAdapter, LGRUAdapter, _augment_with_browser_search, lg_article_components, lg_base_model, normalize_lg_sku
 from .adapters.lg_global import LGGlobalAdapter
-from .lg_identity import structured_sales_relation
+from .lg_identity import source_relation, structured_sales_relation
 from .adapters.lg_policy import default_lg_adapters
 from .adapters.lg_support import LGSupportAdapter, is_official_support_url, observed_product_support_urls
 from .adapters.samsung_source import default_samsung_adapter
 from .fetch_history import latest_source_snapshot, record_fetch_attempt, save_source_snapshot
-from .readiness import card_readiness, readiness_text
+from .readiness import DEALER_CONFIRMED_LEVELS, DEALER_KEYS, OFFICIAL_KEYS, card_readiness, readiness_text
 from .adapters.sulpak import SulpakAdapter
-from .resolution import SUPPLIERS
 
 LOGGER=logging.getLogger(__name__)
 PROJECT_DIR=Path(__file__).resolve().parents[1]
@@ -267,19 +266,23 @@ def run_once(
                           injected_factory=bool(adapter_factory))
             google_support_urls = ()
             official_deadline=min(total_deadline,start+OFFICIAL_BUDGET_SECONDS)
+            regional_deadline = min(official_deadline, start + 30)
+            sitemap_outcome = lg_discovery_pipeline.SitemapFallbackOutcome(stop_reason="official_sitemap_not_run")
+            web_stop = "external_search_not_run"
             for adapter in (lg_kz,lg_ru):
                 if adapter is None: continue
                 if isinstance(adapter,(LGAdapter,LGRUAdapter)):
                     adapter.trace_callback=lambda event:runtime_trace(event['event'],**{k:v for k,v in event.items() if k!='event'})
                     if product.get('model'):adapter.input_model=product['model']
                 runtime_trace('lg_discovery_start',provider=adapter.source_key,query=full,base_model=base)
-                if clock()>=official_deadline:
-                    doc=SourceDocument(adapter.source_key,adapter.site_name,"",error="Регион не проверен: исчерпан общий 20-секундный бюджет официального поиска.")
+                if clock()>=regional_deadline:
+                    doc=SourceDocument(adapter.source_key,adapter.site_name,"",error="Регион не проверен: исчерпан бюджет регионального поиска.")
                 elif isinstance(adapter,(LGAdapter,LGRUAdapter)):
-                    doc=adapter.find_source(full,deadline=official_deadline,fallback_models=name_models, support_search=False)
-                else: doc=adapter.find_source(full,deadline=official_deadline)
+                    doc=adapter.find_source(full,deadline=regional_deadline,fallback_models=name_models, support_search=False)
+                else: doc=adapter.find_source(full,deadline=regional_deadline)
                 official_docs.append(doc); _save(database,product_id,doc,stages)
                 runtime_trace('lg_discovery_end',provider=adapter.source_key,query=full,url=doc.url,
+                              region=adapter.source_key.removeprefix("lg_"), candidate_type="product",
                               identity=doc.match_level,reason=doc.error or doc.evidence,specs=len(doc.attributes),photos=len(doc.photo_candidates),
                               accepted=not doc.error and doc.match_level in {'full_sku','base_model'})
                 jobs.progress(database,job_id,1,f"{doc.site_name}: {doc.match_level}. {doc.error or doc.evidence}",level="warning" if doc.error or doc.match_level not in {"full_sku","base_model"} else "info",source_url=doc.url)
@@ -325,13 +328,30 @@ def run_once(
                         lg_browser_search._trace(event="provider_skip", provider="external_search",
                                                  query="", decision="skipped",
                                                  reason="exact_official_sitemap_product_page_found")
-                elif lg_browser_search is not None and hasattr(lg_browser_search, "search_google"):
+                else:
+                    # Give the official support search its own slice before public search.
+                    support_search_deadline = min(total_deadline - DNS_BUDGET_SECONDS,
+                                                  max(official_deadline - 6, clock() + 4))
+                    for index, doc in enumerate(official_docs):
+                        adapter = lg_kz if doc.source_key == "lg_kz" else lg_ru
+                        if (not isinstance(adapter, (LGAdapter, LGRUAdapter)) or adapter.browser_search is None
+                                or clock() >= support_search_deadline):
+                            continue
+                        augmented = _augment_with_browser_search(
+                            doc, adapter, full, base, support_search_deadline,
+                            region=doc.source_key.removeprefix("lg_"))
+                        if augmented.evidence != doc.evidence:
+                            official_docs[index] = augmented
+                            _save(database, product_id, augmented, stages)
+                if (sitemap_outcome.product_document is None and lg_browser_search is not None
+                        and hasattr(lg_browser_search, "search_google")):
                     web_outcome = lg_discovery_pipeline.run_web_fallback(
                         database, job_id, product_id, full, effective_name,
                         lg_browser_search, kz=lg_kz, ru=lg_ru,
                         global_adapter=global_adapter, deadline=official_deadline,
                         stages=stages, clock=clock)
                     google_support_urls = web_outcome.support_urls
+                    web_stop = web_outcome.stop_reason or "exact_product_identity"
                     if web_outcome.product_document is not None:
                         doc = web_outcome.product_document
                         official_docs.append(doc)
@@ -354,30 +374,10 @@ def run_once(
                 for provider in ("lg_sitemap", "external_search"):
                     lg_browser_search._trace(event="provider_skip", provider=provider,
                                              query="", decision="skipped", reason=reason)
-            # Regional support search is discovery for manuals, not a PDP. Run it
-            # after both official sitemap and external PDP fallback so a slow
-            # sequence of unrelated support hits cannot starve exact PDP lookup.
-            if not (exact_current or exact_saved) and clock() < official_deadline:
-                for adapter in (lg_kz, lg_ru):
-                    if not isinstance(adapter, (LGAdapter, LGRUAdapter)) or clock() >= official_deadline:
-                        continue
-                    index = next((i for i, item in enumerate(official_docs)
-                                  if item.source_key == adapter.source_key), None)
-                    if index is None:
-                        continue
-                    doc = official_docs[index]
-                    if doc.match_level == "full_sku" or adapter.browser_search is None:
-                        continue
-                    augmented = _augment_with_browser_search(
-                        doc, adapter, full, base, official_deadline,
-                        region="kz" if adapter.source_key == "lg_kz" else "ru")
-                    if augmented.evidence != doc.evidence:
-                        official_docs[index] = augmented
-                        _save(database, product_id, augmented, stages)
             # Reuse observed URLs already saved for this row and content-tied hits
             # from the existing LG browser search. No per-SKU URL table or new discovery.
             saved_support = [page for page in jobs.get_source_pages(database, product_id)
-                             if page["source_key"] in {"lg_kz_support", "lg_ru_support"}
+                             if page["source_key"] in {"lg_kz_support", "lg_ru_support", "lg_global_support"}
                              and is_official_support_url(page["url"])]
             observed_support = []
             # An injected product adapter may be a fully offline test double.
@@ -385,13 +385,14 @@ def run_once(
             # caller also supplied a support adapter. Production uses both.
             if adapter_factory is None or lg_support_adapter_factory is not None:
                 for page in jobs.get_source_pages(database, product_id):
-                    if page["source_key"] not in {"lg_kz", "lg_ru"} or not page["url"] or page["error"]:
+                    if page["source_key"] not in OFFICIAL_KEYS or not page["url"] or page["error"]:
                         continue
                     snapshot = latest_source_snapshot(database, product_id, page["source_key"])
                     if snapshot and snapshot["source_url"] == page["url"] and snapshot["content"]:
                         observed_support.extend(observed_product_support_urls(snapshot["content"], page["url"]))
             support_urls = tuple(dict.fromkeys(
-                [page["url"] for page in saved_support] + observed_support + list(google_support_urls)
+                [page["url"] for page in saved_support] + observed_support + list(sitemap_outcome.support_urls)
+                + list(google_support_urls)
                 + [url for adapter in (lg_kz, lg_ru) if adapter is not None
                    for url in getattr(adapter, "support_candidate_urls", ()) if is_official_support_url(url)]
             ))
@@ -429,11 +430,11 @@ def run_once(
                             reason=reason, identity=identity,
                         )
                     lg_support.decision_callback = trace_support
-                support_doc=lg_support.find_source(full,deadline=official_deadline)
+                support_doc=lg_support.find_source(full,deadline=total_deadline - DNS_BUDGET_SECONDS)
                 if support_doc.url:
                     official_docs.append(support_doc)
                     if not support_doc.error:
-                        _save(database,product_id,support_doc,stages)
+                        _save_lg_support_relation(database, product_id, support_doc)
                     jobs.progress(database,job_id,1,f"{support_doc.site_name}: {support_doc.match_level}. {support_doc.error or support_doc.evidence}",
                                   level="info" if support_doc.match_level=="full_sku" else "warning",source_url=support_doc.url)
             # The LG-only supplier fallback (Sulpak) -- unchanged scope, per standing instructions.
@@ -470,7 +471,6 @@ def run_once(
             had_photos=any(p['source_key']=='hyperx' for p in jobs.get_photo_candidates(database,product_id))
             official_docs.append(hyperx_doc); _save(database,product_id,hyperx_doc,stages)
             if getattr(hyperx,'discovery_enabled',False):
-                from . import card_evidence
                 ev=hyperx.reports.get(hyperx_code,{})
                 previous_hyperx=card_evidence.load(database,product_id,'hyperx') or {}
                 if previous_hyperx.get('manual_status')=='Проверена':
@@ -590,9 +590,11 @@ def run_once(
                            f"новая попытка: {support_report['outcome']}"
                            if retained and not support_documents else support_report["outcome"])
                 jobs.progress(database,job_id,6,
-                              f"LG KZ support manual: {outcome}; {detail}",
+                              f"{support_doc.site_name} — инструкция: {outcome}; {detail}",
                               level="info" if retained_documents else "warning",
                               source_url=retained_documents[0]["direct_url"] if retained_documents else support_doc.url)
+                runtime_trace("lg_manual_result", candidate_type="manual", provider=support_doc.source_key,
+                              url=support_doc.url, reason=outcome, candidates=checked)
             if is_hyperx:
                 # A genuine downloadable link is the only thing that counts
                 # -- a Quick Start Guide named in "what's in the box" text
@@ -612,7 +614,6 @@ def run_once(
                     source_url=hyperx_doc.url,
                 )
             if is_hyperx and getattr(hyperx,'discovery_enabled',False):
-                from . import card_evidence
                 ev=hyperx.reports.get(hyperx_code,{})
                 ev['dealer_fallback']={'url':dns_doc.url,'accepted':dns_doc.match_level=='model_and_code_confirmed' and not dns_doc.error,'reason':dns_doc.error or dns_doc.evidence,'match_level':dns_doc.match_level}
                 card_evidence.save(database,product_id,'hyperx',ev)
@@ -638,26 +639,45 @@ def run_once(
         dns_summary = " DNS (дилер, резервный источник): " + ("модель и код подтверждены." if dns_confirmed else "кандидат не подтверждён или не задан.")
 
         if is_lg:
-            identity=jobs.identification_status(sources)
-            # Stage 21 (owner decision D2): an official page whose article matches the FULL row article, with no real
-            # conflict, is enough for `done`; a supplier/dealer confirmation is optional. Card completeness is judged
-            # apart from the status (readiness.py) and its gaps are written next to it, never hidden behind `done`.
-            # Support/manual identity does not establish the commerce product's specs or photo identity.
-            official_exact=any(x["source_key"] in {"lg_kz","lg_ru","lg_global"} and x["match_level"]=="full_sku" and not x["error"] for x in sources)
-            support_pages = [x for x in sources if x["source_key"] in {"lg_kz_support", "lg_ru_support"}
-                             and x["url"] and not x["error"]]
-            if not official_exact and support_pages:
-                if any(x["match_level"] == "full_sku" for x in support_pages):
-                    identity = "Официальная страница поддержки LG подтверждает модель/комплект для инструкции; товарная страница с характеристиками и фото полного артикула не подтверждена"
-                else:
-                    identity = "Официальная страница поддержки LG найдена как кандидат; содержимое пока не подтверждает полный артикул"
-            confirmed=any(x["source_key"] in SUPPLIERS and x["match_level"]=="full_sku" for x in sources)  # an official BASE-model page confirmed by a supplier's full article stays sufficient, as before
+            usable = [source for source in sources if source["url"] and not source["error"]]
+            official_exact = any(source["source_key"] in OFFICIAL_KEYS and source["match_level"] == "full_sku"
+                                 for source in usable)
+            support_exact = any(source_relation(source["source_key"], source["match_level"]) == "support_for"
+                                for source in usable)
+            dealer_exact = any(source["source_key"] in DEALER_KEYS and source["match_level"] in DEALER_CONFIRMED_LEVELS
+                               for source in usable)
+            card = card_readiness(database, product_id)
+            status, reason = "official_pdp_unverified", sitemap_outcome.stop_reason
+            if official_exact:
+                status, reason = "exact_official_pdp", "validated_official_product_identity"
+            elif sitemap_outcome.searched and card["identity_confirmed"] and web_stop != "lg_access_stopped":
+                status, reason = "official_pdp_unavailable", "bounded_official_catalog_miss_with_verified_identity"
+            identity = jobs.identification_status(sources)
+            if not official_exact and support_exact:
+                identity = "Официальная поддержка LG подтверждает модель/комплект. Для карточки отдельно проверяются источники с характеристиками и фото"
+            elif not official_exact and dealer_exact:
+                identity = "Дилер подтверждает полный артикул"
+            elif not official_exact and card["identity_confirmed"]:
+                identity = "Официальная инструкция LG подтверждает полный артикул"
+            pdp_discovery = {"article": product["search_code"], "status": status, "reason": reason,
+                             "sitemap_stop": sitemap_outcome.stop_reason, "external_stop": web_stop,
+                             "job_id": job_id}
+            card_evidence.save(database, product_id, "lg_pdp_discovery", pdp_discovery)
+            card.update(official_pdp_status=status, official_pdp_reason=reason)
+            runtime_trace("lg_pdp_discovery_result", **{key: value for key, value in pdp_discovery.items() if key != "job_id"})
+            for source in sources:
+                if source["source_key"] in DEALER_KEYS:
+                    runtime_trace("lg_dealer_result", provider=source["source_key"], candidate_type="dealer",
+                                  url=source["url"], identity=source["match_level"],
+                                  reason=source["error"] or source["evidence"])
             summary=f" Реальных конфликтов: {counts['conflicts']}; только базовая модель LG: {counts['official_base_only']}; подтверждено поставщиком: {counts['supplier_confirmed']}."
-            card=card_readiness(database,product_id); card_text=" "+readiness_text(card)
+            card_text=" "+readiness_text(card)
             runtime_trace('production_readiness',verdict=card['verdict'],gaps=card.get('gaps',[]),identity=identity)
             jobs.progress(database,job_id,max(stages),card_text.strip(),level="info" if card["verdict"]=="export_ready" else "warning")
             if sources and all(x["error"] for x in sources): jobs.finish(database,job_id,"error","Все источники недоступны. "+identity+summary+dns_summary+card_text)
-            elif counts["conflicts"] or not (official_exact or confirmed): jobs.finish(database,job_id,"needs_review",identity+"."+summary+dns_summary+card_text)
+            elif (counts["conflicts"] or "input_model_ambiguous" in card["blocking_gaps"]
+                  or (not (official_exact or dealer_exact) and card["verdict"] == "not_ready")):
+                jobs.finish(database,job_id,"needs_review",identity+"."+summary+dns_summary+card_text)
             else: jobs.finish(database,job_id,"done",identity+"."+summary+dns_summary+card_text)
         elif is_samsung:
             samsung_pipeline.finish(database,job_id,product_id,stages,samsung_doc,dns_doc,dns_summary,samsung_budget)

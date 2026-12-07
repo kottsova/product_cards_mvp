@@ -2,6 +2,7 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
+from urllib.parse import quote
 import unittest
 
 from product_tool import jobs, lg_discovery_pipeline
@@ -112,14 +113,25 @@ class ProviderFallbackTests(unittest.TestCase):
         self.assertFalse(any(e.get('decision') == 'accepted' for e in search.events))
 
     def test_support_page_does_not_replace_product_page(self):
-        search = FakeSearch({'bing': result('bing', (SUPPORT, 'support', 'ZZ1000 support'))})
+        international_support = 'https://www.lg.com/ca_en/support/product-support/cs-ZZ1000/'
+        bing_url = 'https://www.bing.com/search?q=' + quote(QUERY)
+        with TemporaryDirectory() as temp:
+            factory = lambda *args: FakeDriver(*args, states={
+                bing_url: _fragments_state(bing_url, [(SUPPORT, 'ZZ1000 support'),
+                                                      (international_support, 'ZZ1000 Canada support')])})
+            browser = LGBrowserSearch(Path(temp) / 'fetch.json', runtime=AVAILABLE, driver_factory=factory)
+            try:
+                observation = browser.search_provider('bing', QUERY)
+            finally:
+                browser.close()
+        self.assertEqual([candidate.kind for candidate in observation.candidates], ['support', 'support'])
+        search = FakeSearch({'bing': observation})
         outcome, save = self.run_pipeline(search, FakeGlobal({}))
         self.assertIsNone(outcome.product_document)
-        self.assertEqual(outcome.support_urls, (SUPPORT,))
+        self.assertEqual(outcome.support_urls, (SUPPORT, international_support))
         save.assert_not_called()
 
     def test_provider_stop_is_host_specific(self):
-        from urllib.parse import quote
         bing_url = 'https://www.bing.com/search?q=' + quote(QUERY)
         with TemporaryDirectory() as temp:
             log = Path(temp) / 'fetch.json'

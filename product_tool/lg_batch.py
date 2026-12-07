@@ -104,6 +104,9 @@ VERDICT_LABELS = {
 
 GAP_LABELS = {
     "no_official_full_sku_page": "Нет официальной товарной страницы с полным артикулом каталога.",
+    "no_confirmed_identity": "Полный артикул или состав комплекта не подтверждён.",
+    "no_verified_specifications": "Нет подтверждённых характеристик полного артикула.",
+    "no_verified_gallery_photo": "Нет выбранного подтверждённого фото полного артикула.",
     "no_official_specifications": "Характеристики с официальной страницы не получены.",
     "no_official_gallery_photo": "Фото с точной официальной страницы не подтверждено.",
     "unresolved_conflicts": "Есть неразрешённый конфликт характеристик в официальных источниках LG.",
@@ -124,7 +127,8 @@ def card_summary(path: Path, product_id: int, latest: dict | None | object = _UN
         return {"verdict": "not_checked", "label": VERDICT_LABELS["not_checked"], "reasons": ["Проверка ещё не запускалась."]}
     card = readiness.card_readiness(path, product_id)
     reasons = []
-    stage_by_gap = {"no_official_specifications": 3, "no_official_gallery_photo": 4}
+    stage_by_gap = {"no_official_specifications": 3, "no_verified_specifications": 3,
+                    "no_official_gallery_photo": 4, "no_verified_gallery_photo": 4}
     deferred = {3: "Характеристики не проверялись: этап не выбран.",
                 4: "Фото не проверялись: этап не выбран."}
     for code in card["blocking_gaps"]:

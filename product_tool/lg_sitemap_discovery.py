@@ -22,6 +22,7 @@ import requests
 
 from .adapters.lg import lg_article_components, lg_article_key, lg_base_model
 from .adapters.lg_global import official_product_url
+from .adapters.lg_support import is_official_support_url
 from .adapters.policy_fetch import append_log_entry
 
 ROBOTS_URL = "https://www.lg.com/robots.txt"
@@ -75,6 +76,12 @@ def normalized_slug(url: str) -> str:
     return "".join(ch for ch in slug if ch.isalnum())
 
 
+def support_slug_keys(url: str) -> tuple[str, ...]:
+    slug = unquote(urlsplit(url).path.rstrip("/").rsplit("/", 1)[-1]).casefold()
+    slug = slug.removeprefix("cs-").removeprefix("lg-")
+    return tuple(dict.fromkeys(lg_article_key(code) for code in (slug, slug.split(".", 1)[0]) if code))
+
+
 def model_keys(article: str) -> tuple[str, ...]:
     values = [*lg_article_components(article), lg_base_model(article)]
     return tuple(dict.fromkeys(lg_article_key(value) for value in values if value))
@@ -106,7 +113,8 @@ class LGOfficialSitemapDiscovery:
             try:
                 with gzip.open(path, "rt", encoding="utf-8") as handle:
                     saved = json.load(handle)
-                if saved.get("url") == url and self.wall_clock() - saved.get("fetched_at", 0) < CACHE_TTL_SECONDS:
+                if (saved.get("url") == url and "support_index" in saved
+                        and self.wall_clock() - saved.get("fetched_at", 0) < CACHE_TTL_SECONDS):
                     self._trace(event="sitemap_cache_hit", url=url,
                                 kind=saved.get("kind"), loc_count=saved.get("loc_count"))
                     return saved
@@ -116,13 +124,17 @@ class LGOfficialSitemapDiscovery:
 
     def _save(self, url: str, kind: str, locs: list[str]):
         index = {}
+        support_index = {}
         if kind == "urlset":
             for loc in locs:
                 if official_product_url(loc):
                     index.setdefault(normalized_slug(loc), []).append(loc)
+                elif is_official_support_url(loc):
+                    for key in support_slug_keys(loc):
+                        support_index.setdefault(key, []).append(loc)
         saved = {"url": url, "fetched_at": self.wall_clock(), "kind": kind,
                  "loc_count": len(locs), "children": locs if kind == "sitemapindex" else [],
-                 "index": index}
+                 "index": index, "support_index": support_index}
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         path = self._cache_path(url)
         pending = path.with_suffix(path.suffix + ".tmp")
@@ -216,14 +228,19 @@ class LGOfficialSitemapDiscovery:
             return []
 
     def discover(self, article: str, *, deadline: float) -> tuple[SitemapCandidate, ...]:
+        return tuple(self.iter_candidates(article, deadline=deadline))
+
+    def iter_candidates(self, article: str, *, deadline: float):
+        self.leaves_checked = 0
+        self.support_urls = []
         keys = model_keys(article)
         if not keys:
-            return ()
+            return
         roots = self._robots_sitemaps(deadline)
-        if not roots:
-            return ()
-        results = []
         seen = set()
+        regions_visited = set()
+        regions_checked = set()
+        leaves_checked = 0
         for root_url in roots[:2]:
             root = self._fetch(root_url, deadline)
             if not root:
@@ -233,6 +250,11 @@ class LGOfficialSitemapDiscovery:
                 region = urlsplit(url).path.strip("/").split("/", 1)[0]
                 return (PREFERRED_REGIONS.index(region) if region in PREFERRED_REGIONS else len(PREFERRED_REGIONS), url)
             for region_url in sorted(children, key=rank)[:MAX_REGIONS]:
+                if self.clock() >= deadline or len(regions_visited) >= MAX_REGIONS:
+                    break
+                if region_url in regions_visited:
+                    continue
+                regions_visited.add(region_url)
                 region = self._fetch(region_url, deadline)
                 if not region:
                     continue
@@ -246,6 +268,18 @@ class LGOfficialSitemapDiscovery:
                     leaf = self._fetch(leaf_url, deadline)
                     if not leaf or leaf["kind"] != "urlset":
                         continue
+                    region_code = urlsplit(region_url).path.strip("/").split("/", 1)[0]
+                    regions_checked.add(region_code)
+                    leaves_checked += 1
+                    self._trace(event="sitemap_region_checked", region=region_code, url=leaf_url)
+                    for key in keys:
+                        for url in leaf["support_index"].get(key, ()):
+                            if len(self.support_urls) >= MAX_CANDIDATES:
+                                break
+                            if url not in self.support_urls:
+                                self.support_urls.append(url)
+                                self._trace(event="sitemap_result", url=url, sitemap_url=leaf_url,
+                                            matched_key=key, candidate_type="support", opened=False)
                     for key in keys:
                         for url in leaf["index"].get(key, ()):
                             if url in seen:
@@ -253,12 +287,11 @@ class LGOfficialSitemapDiscovery:
                             seen.add(url)
                             candidate = SitemapCandidate(url, leaf_url,
                                                          (ROBOTS_URL, root_url, region_url, leaf_url), key)
-                            results.append(candidate)
                             self._trace(event="sitemap_result", url=url, sitemap_url=leaf_url,
-                                        chain=candidate.chain, matched_key=key,
+                                        chain=candidate.chain, matched_key=key, candidate_type="product",
                                         decision="candidate", opened=False)
-                            if len(results) >= MAX_CANDIDATES:
-                                return tuple(results)
-                    if results:
-                        return tuple(results)
-        return tuple(results)
+                            yield candidate
+                            if len(seen) >= MAX_CANDIDATES:
+                                return
+        self._trace(event="sitemap_coverage", regions=sorted(regions_checked), leaves=leaves_checked)
+        self.leaves_checked = leaves_checked

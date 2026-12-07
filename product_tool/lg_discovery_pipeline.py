@@ -14,6 +14,7 @@ from .adapters.lg_support import is_official_support_url
 
 MAX_PRODUCT_FETCHES = 4
 MAX_SUPPORT_CANDIDATES = 8
+MAX_QUERIES_PER_PROVIDER = 3
 
 
 @dataclass(frozen=True)
@@ -55,8 +56,8 @@ def run_web_fallback(database, job_id: str, product_id: int, article: str,
         return GoogleFallbackOutcome(stop_reason="browser_search_not_available")
     multi = hasattr(browser, "search_provider")
     providers = ("google", "bing", "duckduckgo") if multi else ("google",)
-    queries = (browser.provider_queries(article, descriptive_name=descriptive_name)
-               if multi else browser.google_queries(article, descriptive_name=descriptive_name))
+    queries = tuple(browser.provider_queries(article, descriptive_name=descriptive_name)
+                    if multi else browser.google_queries(article, descriptive_name=descriptive_name))[:MAX_QUERIES_PER_PROVIDER]
     checked = 0
     single_article = len(lg_article_components(article)) == 1
     support_urls: list[str] = []
@@ -185,6 +186,8 @@ class SitemapFallbackOutcome:
     product_document: SourceDocument | None = None
     candidate_count: int = 0
     stop_reason: str = ""
+    searched: bool = False
+    support_urls: tuple[str, ...] = ()
 
 
 def run_sitemap_fallback(database, job_id: str, product_id: int, article: str,
@@ -193,12 +196,17 @@ def run_sitemap_fallback(database, job_id: str, product_id: int, article: str,
     """Validate sitemap URLs through the existing official PDP adapters."""
     if discovery is None:
         return SitemapFallbackOutcome(stop_reason="sitemap_discovery_unavailable")
-    candidates = discovery.discover(article, deadline=deadline)
-    checked = 0
+    from .lg_sitemap_discovery import LGOfficialSitemapDiscovery
+
+    candidates = (discovery.iter_candidates(article, deadline=deadline)
+                  if isinstance(discovery, LGOfficialSitemapDiscovery)
+                  else discovery.discover(article, deadline=deadline))
+    checked = failed = 0
     for candidate in candidates:
         if clock() >= deadline or checked >= MAX_PRODUCT_FETCHES:
-            return SitemapFallbackOutcome(candidate_count=len(candidates),
-                                          stop_reason="deadline_or_candidate_budget_exhausted")
+            return SitemapFallbackOutcome(candidate_count=checked,
+                                          stop_reason="deadline_or_candidate_budget_exhausted",
+                                          support_urls=tuple(getattr(discovery, "support_urls", ())))
         checked += 1
         document = None
         error = ""
@@ -212,9 +220,11 @@ def run_sitemap_fallback(database, job_id: str, product_id: int, article: str,
             error = str(exc)
         if document is not None and document.error:
             error = document.error
+        failed += bool(error or document is None)
         level = document.match_level if document is not None else "unknown"
         accepted = bool(document and level == "full_sku" and not error)
         discovery._trace(event="sitemap_validation", url=candidate.url,
+                         region=urlsplit(candidate.url).path.split("/")[1], candidate_type="product",
                          sitemap_url=candidate.sitemap_url, chain=candidate.chain,
                          matched_key=candidate.matched_key, opened=True,
                          decision="accepted" if accepted else "rejected",
@@ -228,9 +238,13 @@ def run_sitemap_fallback(database, job_id: str, product_id: int, article: str,
                                       update_description=2 in stages,
                                       update_attributes=3 in stages,
                                       update_photos=4 in stages)
-            return SitemapFallbackOutcome(document, len(candidates))
-    return SitemapFallbackOutcome(candidate_count=len(candidates),
-                                  stop_reason="no_validated_exact_sitemap_page")
+            return SitemapFallbackOutcome(document, checked, "exact_product_identity", True,
+                                          tuple(getattr(discovery, "support_urls", ())))
+    searched = bool(getattr(discovery, "leaves_checked", 0)) and not failed
+    return SitemapFallbackOutcome(candidate_count=checked, searched=searched,
+                                  stop_reason=("no_validated_exact_sitemap_page" if searched else
+                                               "official_sitemap_search_incomplete"),
+                                  support_urls=tuple(getattr(discovery, "support_urls", ())))
 
 
 # Keep the Stage 54.1 entry point for existing callers and offline fixtures.

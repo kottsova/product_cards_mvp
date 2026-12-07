@@ -65,7 +65,7 @@ class Stage56Tests(unittest.TestCase):
                 adapter_factory=lambda:(kz,ru,Dealer(),browser),
                 lg_sitemap_discovery_factory=lambda:object(),
                 dns_adapter_factory=DNS,clock=lambda:0))
-        self.assertEqual(order,["kz","ru","sitemap","web","support","support"])
+        self.assertEqual(order,["kz","ru","sitemap","support","support","web"])
         self.assertEqual([c["support_search"] for c in calls],[False,False])
 
     def test_sulpak_excel_column_requires_a_fact(self):

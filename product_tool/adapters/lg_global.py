@@ -21,16 +21,19 @@ from .lg import (extract_lg_attributes, extract_lg_ru_attributes,
 from ..lg_identity import structured_sales_relation
 
 
-REGION = re.compile(r"[a-z]{2}(?:-[a-z]{2})?")
-EXCLUDED = frozenset({"support", "search", "sitemap", "news", "blog", "lg-magazine"})
+REGION = re.compile(r"[a-z]{2,12}(?:[-_][a-z]{2,12})?")
+EXCLUDED = frozenset({"support", "podrska", "suporte", "soporte", "destek", "assistenza",
+                      "search", "sitemap", "news", "blog", "lg-magazine"})
 
 
 def official_product_url(url: str) -> bool:
     parsed = urlsplit(url)
     parts = [part.lower() for part in parsed.path.split("/") if part]
     return (parsed.scheme == "https" and (parsed.hostname or "").casefold() == "www.lg.com"
+            and not parsed.username and not parsed.password and parsed.port is None
             and len(parts) >= 3 and bool(REGION.fullmatch(parts[0]))
-            and not any(part in EXCLUDED for part in parts))
+            and not any(part in EXCLUDED for part in parts)
+            and not parts[-1].endswith((".pdf", ".zip", ".xml")))
 
 
 def _primary_codes(soup: BeautifulSoup) -> list[tuple[str, str]]:
@@ -99,6 +102,10 @@ class LGGlobalAdapter:
         soup = BeautifulSoup(response.text, "html.parser")
         region = [part for part in urlsplit(response.url).path.split("/") if part][0].upper()
         site_name = "LG " + region
+        if not (soup.select_one(".price-area__PD0033, .GPC0009, #pdp_spec, [itemtype$='/Product']")
+                or re.search(r'"@type"\s*:\s*"Product"', response.text)):
+            return SourceDocument(self.source_key, site_name, response.url, match_level="unknown",
+                                  evidence="The opened page has no product detail markers.")
         found, level, evidence = _own_model(soup, response.url, article)
         if level not in {"full_sku", "base_model"}:
             return SourceDocument(self.source_key, site_name, response.url,

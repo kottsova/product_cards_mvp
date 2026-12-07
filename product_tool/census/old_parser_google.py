@@ -1,45 +1,21 @@
 """The general Google search from load_img/find_product_pages.py, adapted as a driver.
 
-The search and result-screening functions below are copied verbatim from the old parser (2026-10-01,
-SHA-256 6b935c65cb3f03316191fd5e7eaf5679175e5155a35b01cb47108448ef7f119a); its Playwright launch settings
-and existing profile path are kept by OldParserGoogleBrowser. Result links are
-still untrusted and go through the production LG candidate validation.
+The search and result-screening functions were verified against the original
+parser in Stage 54.3 (commit 08cdecb, original SHA-256
+6b935c65cb3f03316191fd5e7eaf5679175e5155a35b01cb47108448ef7f119a).
+The driver uses this versioned implementation with the original browser profile.
+Result links still go through production candidate validation.
 """
 from __future__ import annotations
 
 from pathlib import Path
-import hashlib
-import importlib.util
 from urllib.parse import parse_qs, quote_plus, unquote, urlparse, urlsplit
 import re
 
 from .browser_runtime import BrowserFailure
 
-OLD_PARSER_DIR = Path(__file__).resolve().parents[3] / "load_img" / "01_search_product_links" / "find_product_pages"
-OLD_PROFILE_DIR = OLD_PARSER_DIR / ".global_google_profile"
-OLD_SOURCE_FILE = OLD_PARSER_DIR / "find_product_pages.py"
-OLD_SOURCE_SHA256 = "6b935c65cb3f03316191fd5e7eaf5679175e5155a35b01cb47108448ef7f119a"
-_original_module = None
-
-
-def original_search_function():
-    """Use the literal audited source in this workspace when it is available."""
-    global _original_module
-    if not OLD_SOURCE_FILE.is_file():
-        return google_general_search, "transferred_copy"
-    if hashlib.sha256(OLD_SOURCE_FILE.read_bytes()).hexdigest() != OLD_SOURCE_SHA256:
-        raise RuntimeError("old_parser_source_changed")
-    if _original_module is None:
-        spec = importlib.util.spec_from_file_location("stage54_3_original_find_product_pages", OLD_SOURCE_FILE)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        _original_module = module
-    return _original_module.google_general_search, "original_file"
-
-
-def original_candidate_function():
-    _search, kind = original_search_function()
-    return _original_module.official_product_candidate if kind == "original_file" else official_product_candidate
+OLD_PROFILE_DIR = (Path(__file__).resolve().parents[3] / "load_img" / "01_search_product_links"
+                   / "find_product_pages" / ".global_google_profile")
 
 
 def clean_google_result_url(raw_url):
@@ -273,9 +249,6 @@ class OldParserGoogleBrowser:
     def start(self):
         if not (self.profile_dir / "Default").is_dir():
             raise BrowserFailure("legacy_profile_missing", self.counts)
-        if self.profile_dir.resolve() == OLD_PROFILE_DIR.resolve():
-            self.search_function, self.source_kind = original_search_function()
-            self.candidate_function = original_candidate_function()
         self.counts["old_parser_source"] = self.source_kind
         if self.playwright_factory is None:
             from playwright.sync_api import sync_playwright

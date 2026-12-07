@@ -7,10 +7,10 @@ from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import quote_plus
 
+from product_tool.census import old_parser_google
 from product_tool.census.old_parser_google import (
     OLD_PROFILE_DIR, OldParserGoogleBrowser, clean_google_result_url,
-    google_general_search, original_candidate_function, original_search_function,
-    OLD_SOURCE_FILE, OLD_SOURCE_SHA256,
+    google_general_search, official_product_candidate,
 )
 from product_tool.adapters.lg_browser_search import LGBrowserSearch
 from product_tool.adapters.common import SourceDocument
@@ -97,30 +97,36 @@ class OldParserParityTests(unittest.TestCase):
         self.assertEqual(clean_google_result_url("/url?q=https%3A%2F%2Fwww.lg.com%2Fuk%2Fovens%2Fzx123%2F"),
                          "https://www.lg.com/uk/ovens/zx123")
 
-    def test_transferred_functions_match_old_ast(self):
-        if not OLD_SOURCE_FILE.is_file():
-            self.skipTest("original sibling source is not installed")
-        old_bytes = OLD_SOURCE_FILE.read_bytes()
-        self.assertEqual(hashlib.sha256(old_bytes).hexdigest(), OLD_SOURCE_SHA256)
-        old = ast.parse(old_bytes.decode("utf-8-sig"))
-        transferred = ast.parse(Path("product_tool/census/old_parser_google.py").read_text(encoding="utf-8-sig"))
-        names = ("clean_google_result_url", "google_general_search", "normalize_text",
-                 "extract_model_keywords", "url_belongs_to_domain", "is_global_catalog_like",
-                 "is_global_homepage_like", "global_model_identifier",
-                 "global_exact_identifier_in", "official_product_candidate")
-        for name in names:
-            original = next(node for node in old.body if isinstance(node, ast.FunctionDef) and node.name == name)
-            copy = next(node for node in transferred.body if isinstance(node, ast.FunctionDef) and node.name == name)
-            self.assertEqual(ast.dump(copy, include_attributes=False),
-                             ast.dump(original, include_attributes=False), name)
+    def test_vendored_search_and_screening_match_the_audited_stage54_3_version(self):
+        source = Path(old_parser_google.__file__).read_text(encoding="utf-8")
+        nodes = {node.name: node for node in ast.parse(source).body if isinstance(node, ast.FunctionDef)}
+        # Includes all ten audited functions and their constants. Fingerprint
+        # taken from Git blob 08cdecb, using LF and omitting the final newline.
+        first = nodes["clean_google_result_url"].lineno - 1
+        last = nodes["official_product_candidate"].end_lineno
+        audited_section = "\n".join(source.splitlines()[first:last])
+        self.assertEqual(hashlib.sha256(audited_section.encode("utf-8")).hexdigest(),
+                         "670ae849ba8e636060d1d0ce1a7438b5960252e61fd8b463eb49d0cb55da3967")
 
-    def test_literal_old_source_exact_result_screening(self):
-        function, source = original_search_function()
-        self.assertEqual(source, "original_file")
-        self.assertTrue(function.__code__.co_filename.endswith("find_product_pages.py"))
-        candidate = original_candidate_function()
-        self.assertTrue(candidate("https://www.lg.com/uk/ovens/zx123", "ZX123", "lg.com", "LG", "", "ZX123"))
-        self.assertFalse(candidate("https://www.lg.com/uk/ovens/zx124", "ZX124", "lg.com", "LG", "", "ZX123"))
+    def test_default_profile_uses_vendored_search_and_exact_result_screening(self):
+        page = FakePage([
+            {"href": "https://www.lg.com/uk/ovens/zx123/", "text": "ZX123"},
+            {"href": "https://www.lg.com/uk/ovens/zx124/", "text": "ZX124"},
+        ])
+        playwright = FakePlaywright(page)
+        driver = OldParserGoogleBrowser(playwright_factory=lambda: playwright)
+        self.addCleanup(driver.close)
+        with patch.object(Path, "is_dir", autospec=True, side_effect=lambda path: path == OLD_PROFILE_DIR / "Default"), \
+             patch.object(Path, "is_file", side_effect=AssertionError("Unexpected parser file lookup")), \
+             patch.object(Path, "read_bytes", side_effect=AssertionError("Unexpected parser file read")):
+            driver.start()
+            result = driver.call("goto", url="https://www.google.com/search?q=site%3Alg.com+%22ZX123%22")
+        self.assertIs(driver.search_function, google_general_search)
+        self.assertIs(driver.candidate_function, official_product_candidate)
+        self.assertEqual(playwright.chromium.args, (str(OLD_PROFILE_DIR),))
+        self.assertEqual(result["old_parser_source"], "transferred_copy")
+        self.assertEqual([item["old_parser_candidate"] for item in result["projection"]["fragments"]],
+                         [True, False])
 
     def test_driver_uses_old_profile_executable_selection_and_flags(self):
         page = FakePage()
@@ -178,12 +184,12 @@ class OldParserParityTests(unittest.TestCase):
     def test_old_parser_result_reaches_existing_exact_validation(self):
         class Driver:
             def start(self):
-                self.source_kind = "original_file"
+                self.source_kind = "transferred_copy"
             def call(self, command, **args):
                 return {"url": args["url"], "projection": {"fragments": [
                     {"type": "result_link", "url": "https://www.lg.com/uk/ovens/zx123/",
                      "title": "ZX123", "snippet": "", "old_parser_candidate": True}]},
-                    "counts": {"old_parser_source": "original_file"}, "old_parser_source": "original_file"}
+                    "counts": {"old_parser_source": "transferred_copy"}, "old_parser_source": "transferred_copy"}
             def close(self):
                 pass
         class Global:

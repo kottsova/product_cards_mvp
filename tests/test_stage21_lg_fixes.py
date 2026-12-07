@@ -82,7 +82,7 @@ class D2DoneIsNotReadiness(unittest.TestCase):
     def test_base_model_page_alone_is_not_done(self):
         product, job = run_job(self.database, official_doc(match="base_model"))
         self.assertEqual(job["status"], "needs_review")
-        self.assertIn("no_official_full_sku_page", readiness.card_readiness(self.database, product)["blocking_gaps"])
+        self.assertIn("no_confirmed_identity", readiness.card_readiness(self.database, product)["blocking_gaps"])
 
     def test_a_real_conflict_still_blocks_done(self):
         doc = official_doc(facts=(("Цвет", "Белый"),))
