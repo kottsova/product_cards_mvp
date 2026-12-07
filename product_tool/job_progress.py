@@ -45,6 +45,26 @@ def snapshot(database, product_id):
                 photos_count=sum(p['identity_confirmed'] for p in photos),
                 color=color['value'] if color['confirmed'] else '')
 
+
+def persist_snapshot(connection, job_id, values):
+    connection.execute(
+        'UPDATE search_jobs SET readiness=?,specs_count=?,photos_count=?,color=? WHERE id=?',
+        (values['readiness'], values['specs_count'], values['photos_count'], values['color'], job_id),
+    )
+
+
+def refresh_after_card_edit(database, product_id):
+    """Refresh the latest completed job's card summary without changing its history."""
+    with storage._connection(database) as connection:
+        connection.execute('BEGIN IMMEDIATE')
+        latest = connection.execute(
+            'SELECT id,status FROM search_jobs WHERE product_id=? ORDER BY rowid DESC LIMIT 1',
+            (product_id,),
+        ).fetchone()
+        if latest and latest['status'] not in {'queued', 'running'}:
+            persist_snapshot(connection, latest['id'], snapshot(database, product_id))
+
+
 def backfill_latest(database):
     """One-time compatibility for terminal jobs; saved evidence, never live I/O.
 

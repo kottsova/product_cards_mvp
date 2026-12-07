@@ -31,4 +31,6 @@ def for_batch(database,batch_id):
                          status_label=STATUSES.get(status,'Не запускалось'),current_stage=j.get('phase','queued'),progress_label=('Проверка инструкций' if status=='running' and j.get('current_stage')==6 and j.get('phase')=='discovery' else PHASES.get(j.get('phase'),'—')) if status else '—',
                          readiness=r,readiness_label=READINESS.get(r,'—'),reason=reason,specs_count=j.get('specs_count',0),photos_count=j.get('photos_count',0),color=j.get('color') or '—',
                          job_id=j.get('id'),queued_at=j.get('queued_at'),started_at=j.get('started_at'),stage_started_at=j.get('stage_started_at'),finished_at=j.get('finished_at'),final_status=j.get('final_status')))
-    return dict(batch_id=batch_id,rows=rows,summary=counts,active=bool(counts['queued'] or counts['running']))
+    active = bool(counts['queued'] or counts['running'])
+    heading = 'Обработка товаров' if active else 'Результаты обработки' if counts['completed'] else 'Товары партии'
+    return dict(batch_id=batch_id, rows=rows, summary=counts, active=active, heading=heading)

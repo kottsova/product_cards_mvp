@@ -1438,3 +1438,31 @@ PINNED_SHA256.update({
     'product_tool/worker.py': '58b0bf320dfe5a7c466f04743219c268b2fba44d8e22b376f77102e8b9201af4',
     'product_tool/census/old_parser_google.py': '6e796c3a18824cb5ba61ab1151a2921bd4091cdaa263173186cf32078aa56926',
 })
+
+# Stage 86 acceptance fixes. All earlier exact-byte guards remain in effect.
+ALL_AUTHORIZED_CHANGES.update({
+    'product_tool/adapters/samsung.py': 'Stage 86: Trace actual Samsung identity, specs and photo extraction.',
+    'product_tool/batch_progress.py': 'Stage 86: Project the idle partial-batch heading in the read-only response.',
+    'product_tool/card_evidence.py': 'Stage 86: Keep evidence loads read-only, including on an empty database and during snapshot writes.',
+    'product_tool/job_progress.py': 'Stage 86: Refresh saved batch summaries after manual edits without changing worker history.',
+    'product_tool/jobs.py': 'Stage 86: Serialize terminal snapshot persistence with concurrent writes.',
+    'product_tool/lg_batch.py': 'Stage 86: Explain the missing selected confirmed photo in the LG card.',
+    'product_tool/static/batch_progress.js': 'Stage 86: Use the server heading for queued, active and finished subsets.',
+    'product_tool/templates/batch.html': 'Stage 86: Render the same partial-batch heading before the first poll.',
+    'product_tool/web.py': 'Stage 86: Refresh batch readiness from the existing manual attribute and photo routes.',
+})
+PINNED_SHA256.update({
+    'product_tool/adapters/samsung.py': '2956f1a45f27c3dc7725d22f58fbbe7e372f96d0dc13e97f6495ef7fba92207e',
+    'product_tool/batch_progress.py': 'd091d291dd4f6b73a3508252812cfa9cc5deec0c22162913d1343ddedfe8fa4c',
+    'product_tool/card_evidence.py': 'e871516d2da8c0b60bb2a391a17d96d3e619b28721fd55735f6b90d4bb3f66c0',
+    'product_tool/job_progress.py': 'fb75633b6d301d240129addbdff2083eea47af185d108a8f701a143ae7a3fa66',
+    'product_tool/jobs.py': 'a0bca4ce8c4c610f5729bb77e2dda2f56568b44971fb95eda5f0157285c6feec',
+    'product_tool/lg_batch.py': 'd937c0a8ece2b3885868286148530d622e14444c31dfcf07ef9de7b002899170',
+    'product_tool/static/batch_progress.js': '0f32265d00eed50a5ba8b4481013a96826e789ea93816699ea1ac5f5ccac47b4',
+    'product_tool/templates/batch.html': '808ae777ee84f14f1f0f799aa684bd2769387433ddc478702eaf66c2d0678aaa',
+    'product_tool/web.py': 'b202129b8f7c00cee5f1a11afe19374fa274f66d760eacbfdf5c89c5eb907707',
+})
+
+# Stage 86 checks all three observed batch headings in the existing replay.
+ALL_AUTHORIZED_CHANGES['tests/test_stage37_lg_batch.py'] = "Stage 86: assert idle, queued and completed subset headings in the existing UI and Excel replay."
+PINNED_SHA256['tests/test_stage37_lg_batch.py'] = '7c7a9243192bf29e5d91b305f5a55873a2d39767a7984028489887c373c4a7eb'

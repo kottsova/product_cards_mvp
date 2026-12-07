@@ -23,7 +23,7 @@
       }
       for(const [key,value]of Object.entries(state.summary))document.querySelectorAll(`[data-summary="${key}"]`).forEach(el=>el.textContent=value);
       document.getElementById('batch-progress').value=state.summary.completed;
-      document.getElementById('batch-heading').textContent=state.summary.completed===state.summary.total?'Результаты обработки':'Обработка товаров';
+      document.getElementById('batch-heading').textContent=state.heading;
       notice.textContent='Обновлено: '+new Date().toLocaleTimeString('ru-RU');
     }catch(_){notice.textContent='Не удалось обновить прогресс. Повторяем через 3 секунды.';}
     window.setTimeout(poll,3000);

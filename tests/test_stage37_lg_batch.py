@@ -109,11 +109,11 @@ class LgBatchTests(unittest.TestCase):
         batch, ids = self.upload()
         response = self.client.get(f"/batches/{batch['id']}")
         self.assertEqual(response.status_code, 200)
-        self.assertIn("Обработка товаров", response.text)
         self.assertNotIn("Проверка LG одной кнопкой", response.text)
         self.assertEqual(lg_batch.default_ids(batch["products"]), {ids["XL7S"], ids["MS2032GAS"], ids["CK43"]})
         from bs4 import BeautifulSoup
         forms=BeautifulSoup(response.text,'html.parser')
+        self.assertEqual(forms.select_one('#batch-heading').get_text(), 'Товары партии')
         self.assertEqual(len(forms.select('#lg-batch-form input[name="stages"]')),0)
         self.assertEqual(len(forms.select('#product-batch-form input[name="stages"]')),5)
         selected = [ids["XL7S"], ids["MS2032GAS"]]
@@ -124,6 +124,8 @@ class LgBatchTests(unittest.TestCase):
         self.assertEqual(jobs.list_jobs(self.database, ids["CK43"]), [])
         self.assertEqual(jobs.list_jobs(self.database, ids["XL7S.OTHER"]), [])
         response = self.client.get(f"/batches/{batch['id']}")
+        self.assertEqual(BeautifulSoup(response.text,'html.parser').select_one('#batch-heading').get_text(),
+                         'Обработка товаров')
         self.assertIn("В очереди", response.text)
         self.assertIn("Инструкции", response.text)
         # Repeated click must leave exactly one active job per selected row.
@@ -138,6 +140,9 @@ class LgBatchTests(unittest.TestCase):
         self.assertTrue(worker.run_once(self.database, adapters, dns_adapter_factory=NoDealer))
         self.assertTrue(worker.run_once(self.database, adapters, dns_adapter_factory=NoDealer))
         self.assertFalse(worker.run_once(self.database, adapters, dns_adapter_factory=NoDealer))
+        finished = self.client.get(f"/batches/{batch['id']}")
+        self.assertEqual(BeautifulSoup(finished.text,'html.parser').select_one('#batch-heading').get_text(),
+                         'Результаты обработки')
         self.assertTrue(replay.calls)
         self.assertFalse(any("/ck43/" in url.casefold() for url in replay.calls))
         self.assertEqual(lg_batch.batch_rows(self.database, batch["products"], set(selected))[1],

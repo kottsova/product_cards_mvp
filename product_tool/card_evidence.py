@@ -48,7 +48,8 @@ def save(database: Path, product_id: int, kind: str, payload: dict[str, Any]) ->
 
 def load(database: Path, product_id: int, kind: str) -> dict[str, Any] | None:
     with storage._connection(database) as connection:
-        connection.execute(SCHEMA)
+        if not connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='card_evidence'").fetchone():
+            return None
         row = connection.execute("SELECT payload_json FROM card_evidence WHERE product_id=? AND kind=?", (product_id, kind)).fetchone()
     return json.loads(row["payload_json"]) if row else None
 

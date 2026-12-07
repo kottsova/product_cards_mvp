@@ -629,6 +629,8 @@ def create_app(data_dir: str | Path | None = None, *, start_worker: bool | None 
             database, product_id, resolved["normalized_name"], value, unit,
             "manual_user_override",
         )
+        from .job_progress import refresh_after_card_edit
+        refresh_after_card_edit(database, product_id)
         return RedirectResponse(f"/products/{product_id}#comparison", status_code=303)
 
     @app.get("/batches/{batch_id}/export.xlsx")
@@ -688,5 +690,7 @@ def create_app(data_dir: str | Path | None = None, *, start_worker: bool | None 
             jobs.set_photo_selection(database, product_id, [], mode="source", source_key=action.split(":", 1)[1])
         else:
             jobs.set_photo_selection(database, product_id, [str(x) for x in form.getlist("asset_keys")])
+        from .job_progress import refresh_after_card_edit
+        refresh_after_card_edit(database, product_id)
         return RedirectResponse(f"/products/{product_id}/photos" if form.get('photo_view')=='selection' else f"/products/{product_id}#photos", status_code=303)
     return app

@@ -294,17 +294,19 @@ def finish(path: Path, job_id: str, status: str, message: str) -> None:
     if status not in {"done", "needs_review", "not_found", "error"}:
         raise ValueError("Неизвестный конечный статус.")
     now = storage._now()
-    from .job_progress import snapshot, CURRENT
+    from .job_progress import persist_snapshot, snapshot, CURRENT
     with storage._connection(path) as connection:
+        # Serialize the result with card edits while keeping polling read-only.
+        connection.execute('BEGIN IMMEDIATE')
         row = connection.execute('SELECT product_id FROM search_jobs WHERE id=?',(job_id,)).fetchone()
-    counters = None
-    if row:
-        try:
-            counters = snapshot(path,row['product_id'])
-        except Exception:
-            import logging
-            logging.getLogger(__name__).exception('Unable to persist final batch counters for %s',job_id)
-    with storage._connection(path) as connection:
+        if row:
+            try:
+                counters = snapshot(path, row['product_id'])
+            except Exception:
+                import logging
+                logging.getLogger(__name__).exception('Unable to persist final batch counters for %s',job_id)
+            else:
+                persist_snapshot(connection, job_id, counters)
         connection.execute(
             "UPDATE search_jobs SET status=?, message=?, updated_at=?, finished_at=? WHERE id=?",
             (status, message, now, now, job_id),
@@ -315,9 +317,6 @@ def finish(path: Path, job_id: str, status: str, message: str) -> None:
         )
         connection.execute("UPDATE search_jobs SET phase='completed',stage_started_at=?,final_status=? WHERE id=?",(now,status,job_id))
         connection.execute('INSERT INTO job_phase_events(job_id,phase,created_at) VALUES (?,?,?)',(job_id,'completed',now))
-        if counters:
-            connection.execute('UPDATE search_jobs SET readiness=?,specs_count=?,photos_count=?,color=? WHERE id=?',
-                               (counters['readiness'],counters['specs_count'],counters['photos_count'],counters['color'],job_id))
     CURRENT.set(None)
 
 

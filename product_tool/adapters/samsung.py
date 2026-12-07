@@ -20,6 +20,7 @@ from urllib.parse import parse_qs, unquote, urljoin, urlsplit
 
 from bs4 import BeautifulSoup, Comment, Doctype
 
+from ..job_progress import observed
 from .common import PhotoCandidate, RawAttribute, clean_text
 from .lg_documents import RU_INSTRUCTION_MARKERS, _chunks, assess_document, chunk_language
 
@@ -94,6 +95,7 @@ def product_data_codes(html: str) -> set[str]:
     return codes
 
 
+@observed('identity')
 def extract_identity(html: str, url: str, catalog_article: str) -> Identity:
     """Exact only when the page CONTENT (JSON-LD sku/name, title, visible text) shows the catalog article; the URL is recorded but never counts."""
     soup = soup_of(html)
@@ -159,6 +161,7 @@ class SpecItem:
     value: str
 
 
+@observed('extraction_specs')
 def extract_spec_table(html: str) -> list[SpecItem]:
     """The server-rendered accordion: group (button text) -> items (title, value). An item without a title carries the group's own value (e.g. product type)."""
     soup = soup_of(html)
@@ -294,6 +297,7 @@ class PhotoSet:
     gap: str = ""
 
 
+@observed('extraction_photos')
 def extract_photos(html: str, page_url: str) -> PhotoSet:
     """Gallery photos: every lightbox/header image of the product's own gallery, one per asset (query string dropped), the largest size named. Thumbnails and 3D files are
     listed apart and never counted; when the page has no gallery markup, only the JSON-LD image is reported, as a candidate that is not a confirmed photo."""

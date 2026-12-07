@@ -5,7 +5,7 @@
 <div class="page-heading"><div><p class="eyebrow">Партия подтверждена</p><h1>{{ batch.filename }}</h1></div><a class="button primary" href="/batches/{{ batch.id }}/export.xlsx">Скачать Excel</a></div>
 {% if batch_message %}<p class="notice success" role="status">{{ batch_message }}</p>{% endif %}
 <section class="section" id="product-batch" data-progress-url="/batches/{{ batch.id }}/progress">
-<h2 id="batch-heading">{{ 'Результаты обработки' if progress.summary.completed == progress.summary.total else 'Обработка товаров' }}</h2>
+<h2 id="batch-heading">{{ progress.heading }}</h2>
 <div class="batch-summary" aria-live="polite">
 {% for key,label in [('total','товаров'),('completed','обработано'),('running','выполняется'),('queued','в очереди'),('review','требуют проверки'),('error','ошибок')] %}<span><strong data-summary="{{ key }}">{{ progress.summary[key] }}</strong> {{ label }}</span>{% endfor %}
 </div><div class="batch-progress"><progress id="batch-progress" max="{{ progress.summary.total }}" value="{{ progress.summary.completed }}"></progress><span><b data-summary="completed">{{ progress.summary.completed }}</b> / <b data-summary="total">{{ progress.summary.total }}</b></span></div>
